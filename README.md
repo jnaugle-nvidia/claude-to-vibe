@@ -1,3 +1,86 @@
 # claude-to-vibe
 
-Import Claude.ai chats into Mistral Vibe.
+Import your Claude.ai chats into [Mistral Vibe](https://github.com/mistralai/mistral-vibe).
+
+The tool reads `Conversations.json` from a Claude data export and creates:
+
+1. **Native Vibe sessions** in `~/.vibe/logs/session/` — real session folders with `meta.json` +
+   `messages.jsonl`, resumable with `vibe --resume`.
+2. **Markdown transcripts** grouped by Claude project, for readable archives.
+
+Each Claude project becomes a folder under the output directory. That folder is also the
+working directory stored in its sessions' metadata, so Vibe's resume picker shows each
+project's sessions when you launch Vibe from that folder.
+
+Everything runs locally. No data leaves your machine. Requires Python 3.9+, standard library only.
+
+## Step 1: Export your data from Claude
+
+1. Go to [claude.ai](https://claude.ai) → **Settings → Data controls → Export data**.
+2. Anthropic prepares an archive and sends you a download link by email.
+3. Download it. You can pass the `.zip` directly to the tool, or extract it first.
+
+## Step 2: Run the importer
+
+```bash
+python3 claude_to_vibe.py /path/to/export.zip
+# or
+python3 claude_to_vibe.py /path/to/Conversations.json
+```
+
+This creates:
+
+```
+claude-migration/
+  MIGRATION_REPORT.md
+  website-redesign/
+    transcripts/
+      refactor-auth-module.md
+      ...
+  personal/
+    transcripts/
+    ...
+  ungrouped/          # conversations that had no project
+```
+
+and writes the Vibe sessions to `~/.vibe/logs/session/`.
+
+## Step 3: Resume your imported chats in Vibe
+
+```bash
+cd claude-migration/website-redesign
+vibe --resume
+```
+
+Pick a session from the list. The full conversation is loaded as context, so you can ask
+follow-up questions in the context of the imported chat.
+
+## Options
+
+| Option | Description |
+| --- | --- |
+| `--output DIR` | Root for transcripts and project folders (default: `./claude-migration`). |
+| `--vibe-home DIR` | Vibe home directory (default: `~/.vibe`). |
+| `--project NAME` | Only import conversations from this Claude project. |
+| `--dry-run` | Preview what would be imported without writing anything. |
+| `--no-sessions` | Write only Markdown transcripts. |
+| `--no-transcripts` | Write only Vibe sessions. |
+
+## Notes and limitations
+
+- **Working directory matters.** Vibe's resume picker only lists sessions whose stored
+  working directory matches the folder you launch Vibe from. The importer handles this by
+  giving each project its own folder — just `cd` into it before running `vibe --resume`.
+- **Attachments** are included as `[Attached file: name]` followed by their extracted text,
+  when the export contains it.
+- **System and empty messages** from the export are skipped.
+- Importing is additive: existing Vibe sessions are never modified or deleted.
+- The parser tolerates common schema variations (key names like `text`/`content`,
+  `chat_messages`/`messages`, top-level list or `{"conversations": [...]}`), but if your
+  export has an unusual structure, open an issue with an anonymized sample.
+
+## Development
+
+```bash
+python3 -m unittest discover -s tests -v
+```

@@ -1,0 +1,153 @@
+import json
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+import claude_to_vibe as c2v
+from fixtures import SAMPLE
+
+
+class NormalizeTests(unittest.TestCase):
+    def test_normalizes_projects_messages_and_roles(self):
+        convs = [c2v.normalize_conversation(c) for c in SAMPLE["conversations"]]
+        self.assertEqual(len(convs), 4)
+        first = convs[0]
+        self.assertEqual(first["project"], "Website Redesign")
+        self.assertEqual([m["role"] for m in first["messages"]], ["user", "assistant", "user"])
+        self.assertIn("[Attached file: auth-notes.txt]", first["messages"][2]["content"])
+        self.assertIn("Use JWT with rotating keys.", first["messages"][2]["content"])
+
+    def test_system_and_empty_messages_are_skipped(self):
+        conv = c2v.normalize_conversation(SAMPLE["conversations"][2])
+        self.assertEqual(len(conv["messages"]), 2)
+        self.assertEqual(conv["skipped_system"], 1)
+
+    def test_missing_name_falls_back_to_first_user_message(self):
+        conv = c2v.normalize_conversation(SAMPLE["conversations"][3])
+        self.assertEqual(conv["name"], "No project conversation")
+        self.assertEqual(conv["project"], "Ungrouped")
+
+    def test_top_level_list_and_alternate_keys(self):
+        raw = [
+            {
+                "id": "x1",
+                "title": "Alt schema",
+                "project_name": "Proj",
+                "messages": [{"role": "user", "content": [{"text": "hello"}]}],
+            }
+        ]
+        conv = c2v.normalize_conversation(raw[0])
+        self.assertEqual(conv["name"], "Alt schema")
+        self.assertEqual(conv["project"], "Proj")
+        self.assertEqual(conv["messages"][0]["content"], "hello")
+
+
+class LoadTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.json_path = self.root / "Conversations.json"
+        self.json_path.write_text(json.dumps(SAMPLE), encoding="utf-8")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_load_from_json_file_and_folder(self):
+        self.assertEqual(len(c2v.load_conversations(str(self.json_path))), 4)
+        self.assertEqual(len(c2v.load_conversations(str(self.root))), 4)
+
+    def test_load_from_zip(self):
+        zip_path = self.root / "export.zip"
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr("export/Conversations.json", json.dumps(SAMPLE))
+        self.assertEqual(len(c2v.load_conversations(str(zip_path))), 4)
+
+
+class ImportTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.export = self.root / "Conversations.json"
+        self.export.write_text(json.dumps(SAMPLE), encoding="utf-8")
+        self.output = self.root / "out"
+        self.vibe_home = self.root / "vibe-home"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_import(self, *extra):
+        return c2v.main(
+            [
+                str(self.export),
+                "--output",
+                str(self.output),
+                "--vibe-home",
+                str(self.vibe_home),
+                *extra,
+            ]
+        )
+
+    def session_dirs(self):
+        session_root = self.vibe_home / "logs" / "session"
+        return sorted(session_root.glob("session_*")) if session_root.exists() else []
+
+    def test_full_import_writes_sessions_transcripts_and_report(self):
+        self.assertEqual(self.run_import(), 0)
+        sessions = self.session_dirs()
+        self.assertEqual(len(sessions), 4)
+        for session_dir in sessions:
+            meta = json.loads((session_dir / "meta.json").read_text(encoding="utf-8"))
+            self.assertTrue(meta["session_id"])
+            self.assertTrue(meta["title"])
+            self.assertEqual(meta["title_source"], "manual")
+            self.assertIn("working_directory", meta["environment"])
+            lines = (session_dir / "messages.jsonl").read_text(encoding="utf-8").splitlines()
+            self.assertTrue(lines)
+            for line in lines:
+                msg = json.loads(line)
+                self.assertIn(msg["role"], ("user", "assistant"))
+                self.assertTrue(msg["content"])
+
+        transcripts = list(self.output.rglob("transcripts/*.md"))
+        self.assertEqual(len(transcripts), 4)
+        self.assertTrue((self.output / "MIGRATION_REPORT.md").exists())
+        self.assertTrue((self.output / "website-redesign").is_dir())
+        self.assertTrue((self.output / "personal").is_dir())
+        self.assertTrue((self.output / "ungrouped").is_dir())
+
+    def test_dry_run_writes_nothing(self):
+        self.assertEqual(self.run_import("--dry-run"), 0)
+        self.assertEqual(self.session_dirs(), [])
+        self.assertFalse(self.output.exists())
+
+    def test_project_filter(self):
+        self.assertEqual(self.run_import("--project", "Personal"), 0)
+        self.assertEqual(len(self.session_dirs()), 1)
+        self.assertFalse((self.output / "website-redesign").exists())
+
+    def test_no_sessions_and_no_transcripts(self):
+        self.assertEqual(self.run_import("--no-sessions"), 0)
+        self.assertEqual(self.session_dirs(), [])
+        self.assertEqual(len(list(self.output.rglob("transcripts/*.md"))), 4)
+
+        other = self.root / "out2"
+        self.assertEqual(
+            c2v.main(
+                [
+                    str(self.export),
+                    "--output",
+                    str(other),
+                    "--vibe-home",
+                    str(self.vibe_home),
+                    "--no-transcripts",
+                ]
+            ),
+            0,
+        )
+        self.assertEqual(len(self.session_dirs()), 4)
+        self.assertEqual(list(other.rglob("transcripts/*.md")), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
