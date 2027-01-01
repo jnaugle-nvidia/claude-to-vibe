@@ -1,7 +1,9 @@
+import io
 import json
 import tempfile
 import unittest
 import zipfile
+from contextlib import redirect_stdout
 from pathlib import Path
 
 import claude_to_vibe as c2v
@@ -147,6 +149,99 @@ class ImportTests(unittest.TestCase):
         )
         self.assertEqual(len(self.session_dirs()), 4)
         self.assertEqual(list(other.rglob("transcripts/*.md")), [])
+
+
+    def write_export(self, conversations):
+        self.export.write_text(
+            json.dumps({"conversations": conversations}), encoding="utf-8"
+        )
+
+    def test_conversation_without_usable_messages_is_skipped(self):
+        self.write_export([
+            {
+                "uuid": "e1",
+                "name": "Empty one",
+                "created_at": "2025-11-02T10:00:00Z",
+                "project": {"name": "Proj"},
+                "chat_messages": [
+                    {"sender": "system", "text": "internal"},
+                    {"sender": "user", "text": ""},
+                ],
+            },
+            {
+                "uuid": "ok1",
+                "name": "Good conversation",
+                "created_at": "2025-11-02T11:00:00Z",
+                "project": {"name": "Proj"},
+                "chat_messages": [{"sender": "user", "text": "hello"}],
+            },
+        ])
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            self.assertEqual(self.run_import(), 0)
+        self.assertIn("Warning: skipped 1 conversation(s)", stdout.getvalue())
+        self.assertIn("Empty one", stdout.getvalue())
+        self.assertEqual(len(self.session_dirs()), 1)
+        transcripts = list(self.output.rglob("transcripts/*.md"))
+        self.assertEqual(len(transcripts), 1)
+        report = (self.output / "MIGRATION_REPORT.md").read_text(encoding="utf-8")
+        self.assertIn("## Skipped conversations", report)
+        self.assertIn("Empty one", report)
+
+    def test_all_conversations_empty_exits_with_error(self):
+        self.write_export([
+            {
+                "uuid": "e1",
+                "name": "Empty one",
+                "chat_messages": [{"sender": "system", "text": "internal"}],
+            },
+        ])
+        with redirect_stdout(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                self.run_import()
+        self.assertEqual(self.session_dirs(), [])
+        self.assertFalse(self.output.exists())
+
+    def test_duplicate_names_get_distinct_transcripts(self):
+        self.write_export([
+            {
+                "uuid": "dup-1",
+                "name": "Same name",
+                "created_at": "2025-11-02T11:00:00Z",
+                "project": {"name": "Proj"},
+                "chat_messages": [{"sender": "user", "text": "first version"}],
+            },
+            {
+                "uuid": "dup-2",
+                "name": "Same name",
+                "created_at": "2025-11-02T12:00:00Z",
+                "project": {"name": "Proj"},
+                "chat_messages": [{"sender": "user", "text": "second version"}],
+            },
+        ])
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(self.run_import(), 0)
+        transcripts = list(self.output.rglob("transcripts/same-name-*.md"))
+        self.assertEqual(len(transcripts), 2)
+        contents = "\n".join(t.read_text(encoding="utf-8") for t in transcripts)
+        self.assertIn("first version", contents)
+        self.assertIn("second version", contents)
+        self.assertEqual(len(self.session_dirs()), 2)
+
+    def test_unique_names_keep_plain_transcript_filenames(self):
+        self.write_export([
+            {
+                "uuid": "u1",
+                "name": "Plain name",
+                "created_at": "2025-11-02T11:00:00Z",
+                "project": {"name": "Proj"},
+                "chat_messages": [{"sender": "user", "text": "hello"}],
+            },
+        ])
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(self.run_import(), 0)
+        transcript = self.output / "proj" / "transcripts" / "plain-name.md"
+        self.assertTrue(transcript.exists())
 
 
 if __name__ == "__main__":

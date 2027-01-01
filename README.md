@@ -74,7 +74,10 @@ follow-up questions in the context of the imported chat.
   giving each project its own folder — just `cd` into it before running `vibe --resume`.
 - **Attachments** are included as `[Attached file: name]` followed by their extracted text,
   when the export contains it.
-- **System and empty messages** from the export are skipped.
+- **System and empty messages** from the export are skipped. Conversations left with no
+  usable messages are not imported; they are listed in `MIGRATION_REPORT.md` instead.
+- **Transcript filenames** come from the conversation name. When several conversations in
+  one project share a name, a short conversation ID is appended so no transcript is lost.
 - Importing is additive: existing Vibe sessions are never modified or deleted.
 - The parser tolerates common schema variations (key names like `text`/`content`,
   `chat_messages`/`messages`, top-level list or `{"conversations": [...]}`), but if your

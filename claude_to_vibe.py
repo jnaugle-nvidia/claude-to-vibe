@@ -19,6 +19,7 @@ import json
 import re
 import sys
 import zipfile
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
@@ -249,9 +250,14 @@ def write_vibe_session(conversation: dict, project_dir: Path, session_root: Path
     return session_dir
 
 
-def write_transcript(conversation: dict, transcript_dir: Path) -> Path:
+def write_transcript(
+    conversation: dict, transcript_dir: Path, disambiguate: bool = False
+) -> Path:
     transcript_dir.mkdir(parents=True, exist_ok=True)
-    path = transcript_dir / f"{slugify(conversation['name'])}.md"
+    slug = slugify(conversation["name"])
+    if disambiguate:
+        slug = f"{slug}-{slugify(conversation['id'], fallback='id')[:8]}"
+    path = transcript_dir / f"{slug}.md"
     lines = [
         f"# {conversation['name']}",
         "",
@@ -287,8 +293,22 @@ def main(argv=None) -> int:
     if args.project:
         conversations = [c for c in conversations if c["project"] == args.project]
 
+    skipped_empty = [c for c in conversations if not c["messages"]]
+    conversations = [c for c in conversations if c["messages"]]
+
     if not conversations:
+        if skipped_empty:
+            sys.exit(
+                "Error: no conversations to import — every conversation had no usable messages."
+            )
         sys.exit("Error: no conversations to import (check --project filter).")
+
+    if skipped_empty:
+        names = ", ".join(f"'{c['name']}'" for c in skipped_empty)
+        print(
+            f"Warning: skipped {len(skipped_empty)} conversation(s) with no usable "
+            f"messages: {names}"
+        )
 
     output_root = Path(args.output).expanduser().resolve()
     session_root = Path(args.vibe_home).expanduser() / "logs" / "session"
@@ -332,17 +352,31 @@ def main(argv=None) -> int:
     for project, convs in sorted(projects.items()):
         project_dir = output_root / slugify(project, fallback="ungrouped")
         project_dir.mkdir(parents=True, exist_ok=True)
+        slug_counts = Counter(slugify(c["name"]) for c in convs)
         report_lines.append(f"## {project}")
         report_lines.append("")
         for conv in sorted(convs, key=lambda c: c["created_at"]):
             if not args.no_transcripts:
-                write_transcript(conv, project_dir / "transcripts")
+                write_transcript(
+                    conv,
+                    project_dir / "transcripts",
+                    disambiguate=slug_counts[slugify(conv["name"])] > 1,
+                )
             if not args.no_sessions:
                 write_vibe_session(conv, project_dir, session_root)
                 imported_sessions += 1
             report_lines.append(
                 f"- {conv['name']} ({len(conv['messages'])} messages, id `{conv['id']}`)"
             )
+        report_lines.append("")
+
+    if skipped_empty:
+        report_lines.append("## Skipped conversations")
+        report_lines.append("")
+        report_lines.append("These had no usable messages after filtering:")
+        report_lines.append("")
+        for conv in skipped_empty:
+            report_lines.append(f"- {conv['name']} (id `{conv['id']}`)")
         report_lines.append("")
 
     report_lines.append(
