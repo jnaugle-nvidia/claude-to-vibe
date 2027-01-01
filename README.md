@@ -12,7 +12,8 @@ Each Claude project becomes a folder under the output directory. That folder is 
 working directory stored in its sessions' metadata, so Vibe's resume picker shows each
 project's sessions when you launch Vibe from that folder.
 
-Everything runs locally. No data leaves your machine. Requires Python 3.9+, standard library only.
+Everything runs locally. No data leaves your machine. Requires Python 3.9+, standard library only
+(CI verifies the tests on Python 3.12 and 3.13).
 
 ## Step 1: Export your data from Claude
 
