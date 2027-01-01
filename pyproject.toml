@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "claude-to-vibe"
+version = "0.1.0"
+description = "Import Claude.ai conversation exports into Mistral Vibe sessions and Markdown transcripts, grouped by project."
+readme = "README.md"
+requires-python = ">=3.9"
+keywords = ["claude", "mistral", "vibe", "migration", "chat-export"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+]
+
+[project.scripts]
+claude-to-vibe = "claude_to_vibe:main"
+
+[tool.setuptools]
+py-modules = ["claude_to_vibe"]

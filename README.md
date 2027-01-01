@@ -15,6 +15,19 @@ project's sessions when you launch Vibe from that folder.
 Everything runs locally. No data leaves your machine. Requires Python 3.9+, standard library only
 (CI verifies the tests on Python 3.12 and 3.13).
 
+## Installation
+
+```bash
+# from GitHub
+pip install git+https://github.com/jnaugle-nvidia/claude-to-vibe.git
+
+# or from a clone
+pip install .
+```
+
+This installs the `claude-to-vibe` command. You can also run the script directly without
+installing: `python3 claude_to_vibe.py ...`.
+
 ## Step 1: Export your data from Claude
 
 1. Go to [claude.ai](https://claude.ai) → **Settings → Data controls → Export data**.
@@ -25,8 +38,10 @@ Everything runs locally. No data leaves your machine. Requires Python 3.9+, stan
 
 ```bash
 python3 claude_to_vibe.py /path/to/export.zip
+# or, after installation:
+claude-to-vibe /path/to/export.zip
 # or
-python3 claude_to_vibe.py /path/to/Conversations.json
+claude-to-vibe /path/to/Conversations.json
 ```
 
 This creates:
