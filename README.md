@@ -109,3 +109,7 @@ follow-up questions in the context of the imported chat.
 ```bash
 python3 -m unittest discover -s tests -v
 ```
+
+## License
+
+MIT — see [LICENSE](LICENSE).
