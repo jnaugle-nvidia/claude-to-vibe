@@ -219,6 +219,7 @@ def write_vibe_session(conversation: dict, project_dir: Path, session_root: Path
     environment = {"working_directory": str(project_dir.resolve())}
     environment["claude_project"] = conversation["project"]
     environment["claude_conversation_id"] = conversation["id"]
+    environment["claude_message_count"] = str(len(conversation["messages"]))
 
     metadata = {
         "session_id": session_id,
@@ -248,6 +249,50 @@ def write_vibe_session(conversation: dict, project_dir: Path, session_root: Path
         "\n".join(lines) + "\n", encoding="utf-8"
     )
     return session_dir
+
+
+def update_vibe_session(session_dir: Path, conversation: dict) -> int:
+    """Append new messages to an existing imported session.
+
+    Returns the number of appended messages, or 0 when the export has no
+    new messages. Raises ValueError when the existing history does not match
+    the export's prefix, so the session is left untouched.
+    """
+    messages_path = session_dir / MESSAGES_FILENAME
+    meta_path = session_dir / METADATA_FILENAME
+
+    existing_entries = [
+        json.loads(line)
+        for line in messages_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    existing_count = len(existing_entries)
+    new_messages = conversation["messages"][existing_count:]
+    if not new_messages:
+        return 0
+
+    prefix = conversation["messages"][:existing_count]
+    for entry, message in zip(existing_entries, prefix):
+        if entry.get("role") != message["role"] or entry.get("content") != message["content"]:
+            raise ValueError(
+                f"Existing session history does not match the export prefix "
+                f"for conversation '{conversation['name']}'"
+            )
+
+    with messages_path.open("a", encoding="utf-8") as f:
+        for message in new_messages:
+            entry = {
+                "role": message["role"],
+                "content": message["content"],
+                "message_id": uuid4().hex,
+            }
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+    metadata = json.loads(meta_path.read_text(encoding="utf-8"))
+    metadata["end_time"] = conversation["updated_at"].astimezone(timezone.utc).isoformat()
+    metadata["environment"]["claude_message_count"] = str(len(conversation["messages"]))
+    meta_path.write_text(json.dumps(metadata, indent=2, ensure_ascii=False), encoding="utf-8")
+    return len(new_messages)
 
 
 def write_transcript(
@@ -284,11 +329,11 @@ def write_transcript(
 # ---------------------------------------------------------------------------
 
 
-def existing_conversation_ids(session_root: Path) -> set[str]:
-    """Collect Claude conversation IDs already imported as Vibe sessions."""
-    ids: set[str] = set()
+def find_imported_sessions(session_root: Path) -> dict[str, Path]:
+    """Map Claude conversation IDs to session dirs for previously imported sessions."""
+    sessions: dict[str, Path] = {}
     if not session_root.is_dir():
-        return ids
+        return sessions
     for meta_path in session_root.glob(f"*/{METADATA_FILENAME}"):
         try:
             metadata = json.loads(meta_path.read_text(encoding="utf-8"))
@@ -296,8 +341,8 @@ def existing_conversation_ids(session_root: Path) -> set[str]:
             continue
         conv_id = (metadata.get("environment") or {}).get("claude_conversation_id")
         if conv_id:
-            ids.add(str(conv_id))
-    return ids
+            sessions[str(conv_id)] = meta_path.parent
+    return sessions
 
 
 def main(argv=None) -> int:
@@ -328,7 +373,10 @@ def main(argv=None) -> int:
 
     output_root = Path(args.output).expanduser().resolve()
     session_root = Path(args.vibe_home).expanduser() / "logs" / "session"
-    imported_ids = existing_conversation_ids(session_root) if not args.no_sessions else set()
+    imported_by_id = (
+        find_imported_sessions(session_root) if not args.no_sessions else {}
+    )
+    imported_ids = set(imported_by_id)
 
     projects: dict[str, list[dict]] = {}
     for conv in conversations:
@@ -342,7 +390,12 @@ def main(argv=None) -> int:
 
     if args.dry_run:
         already = sum(1 for c in conversations if c["id"] in imported_ids)
-        if already:
+        if already and args.update:
+            print(
+                f"{already} conversation(s) already imported; with --update, "
+                "new messages would be appended."
+            )
+        elif already:
             print(f"{already} conversation(s) already imported and would be skipped.")
         print("\nDry run — nothing was written.")
         return 0
@@ -370,6 +423,7 @@ def main(argv=None) -> int:
 
     imported_sessions = 0
     skipped_existing: list[dict] = []
+    updated_sessions: list[tuple[dict, int]] = []
     for project, convs in sorted(projects.items()):
         project_dir = output_root / slugify(project, fallback="ungrouped")
         project_dir.mkdir(parents=True, exist_ok=True)
@@ -385,6 +439,19 @@ def main(argv=None) -> int:
                 )
             if not args.no_sessions:
                 if conv["id"] in imported_ids:
+                    if args.update:
+                        try:
+                            appended = update_vibe_session(imported_by_id[conv["id"]], conv)
+                        except ValueError as e:
+                            print(f"Warning: {e}; leaving session unchanged.")
+                            appended = 0
+                        if appended:
+                            updated_sessions.append((conv, appended))
+                            report_lines.append(
+                                f"- {conv['name']} (id `{conv['id']}`) — updated with "
+                                f"{appended} new message(s)"
+                            )
+                            continue
                     skipped_existing.append(conv)
                     report_lines.append(
                         f"- {conv['name']} (id `{conv['id']}`) — skipped, already imported"
@@ -406,6 +473,15 @@ def main(argv=None) -> int:
             report_lines.append(f"- {conv['name']} (id `{conv['id']}`)")
         report_lines.append("")
 
+    if updated_sessions:
+        report_lines.append("## Updated sessions")
+        report_lines.append("")
+        for conv, appended in updated_sessions:
+            report_lines.append(
+                f"- {conv['name']} (id `{conv['id']}`): {appended} new message(s) appended"
+            )
+        report_lines.append("")
+
     if skipped_existing:
         report_lines.append("## Already imported (skipped)")
         report_lines.append("")
@@ -425,6 +501,12 @@ def main(argv=None) -> int:
     )
 
     print(f"\nDone. {imported_sessions} Vibe session(s) written to {session_root}")
+    if updated_sessions:
+        total_appended = sum(appended for _, appended in updated_sessions)
+        print(
+            f"Updated {len(updated_sessions)} existing session(s) with "
+            f"{total_appended} new message(s)."
+        )
     if skipped_existing:
         print(
             f"Skipped {len(skipped_existing)} conversation(s) already imported "
@@ -471,6 +553,12 @@ def parse_args(argv=None):
     )
     parser.add_argument(
         "--no-transcripts", action="store_true", help="Only write Vibe sessions."
+    )
+    parser.add_argument(
+        "--update",
+        action="store_true",
+        help="Append new messages to sessions already imported from this export. "
+        "By default, already-imported conversations are skipped.",
     )
     return parser.parse_args(argv)
 

@@ -300,5 +300,99 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(len(transcripts), 2)
 
 
+    def test_update_appends_new_messages(self):
+        base = {
+            "uuid": "u1",
+            "name": "Growing chat",
+            "created_at": "2025-11-02T11:00:00Z",
+            "updated_at": "2025-11-02T11:05:00Z",
+            "project": {"name": "Proj"},
+            "chat_messages": [{"uuid": "m1", "sender": "user", "text": "first"}],
+        }
+        self.write_export([base])
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(self.run_import(), 0)
+
+        grown = dict(base)
+        grown["updated_at"] = "2025-11-02T12:00:00Z"
+        grown["chat_messages"] = [
+            {"uuid": "m1", "sender": "user", "text": "first"},
+            {"uuid": "m2", "sender": "assistant", "text": "second"},
+            {"uuid": "m3", "sender": "user", "text": "third"},
+        ]
+        self.write_export([grown])
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            self.assertEqual(self.run_import("--update"), 0)
+        self.assertIn("Updated 1 existing session(s) with 2 new message(s)", stdout.getvalue())
+
+        session_dir = self.session_dirs()[0]
+        entries = [
+            json.loads(line)
+            for line in (session_dir / "messages.jsonl").read_text(encoding="utf-8").splitlines()
+        ]
+        self.assertEqual(len(entries), 3)
+        self.assertEqual([e["role"] for e in entries], ["user", "assistant", "user"])
+        self.assertEqual([e["content"] for e in entries], ["first", "second", "third"])
+        meta = json.loads((session_dir / "meta.json").read_text(encoding="utf-8"))
+        self.assertEqual(meta["environment"]["claude_message_count"], "3")
+        self.assertEqual(meta["end_time"], "2025-11-02T12:00:00+00:00")
+
+    def test_update_without_new_messages_is_noop(self):
+        self.write_export([
+            {
+                "uuid": "u1",
+                "name": "Static chat",
+                "created_at": "2025-11-02T11:00:00Z",
+                "project": {"name": "Proj"},
+                "chat_messages": [{"sender": "user", "text": "first"}],
+            },
+        ])
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(self.run_import(), 0)
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            self.assertEqual(self.run_import("--update"), 0)
+        self.assertEqual(len(self.session_dirs()), 1)
+        session_dir = self.session_dirs()[0]
+        lines = (session_dir / "messages.jsonl").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(lines), 1)
+        self.assertIn("already imported", stdout.getvalue())
+
+    def test_update_rejects_changed_history(self):
+        original = {
+            "uuid": "u1",
+            "name": "Changed chat",
+            "created_at": "2025-11-02T11:00:00Z",
+            "project": {"name": "Proj"},
+            "chat_messages": [
+                {"uuid": "m1", "sender": "user", "text": "original"},
+                {"uuid": "m2", "sender": "assistant", "text": "reply"},
+            ],
+        }
+        self.write_export([original])
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(self.run_import(), 0)
+
+        changed = dict(original)
+        changed["chat_messages"] = [
+            {"uuid": "m1", "sender": "user", "text": "edited"},
+            {"uuid": "m2", "sender": "assistant", "text": "reply"},
+            {"uuid": "m3", "sender": "user", "text": "new"},
+        ]
+        self.write_export([changed])
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            self.assertEqual(self.run_import("--update"), 0)
+        self.assertIn("does not match", stdout.getvalue())
+        session_dir = self.session_dirs()[0]
+        entries = [
+            json.loads(line)
+            for line in (session_dir / "messages.jsonl").read_text(encoding="utf-8").splitlines()
+        ]
+        self.assertEqual(len(entries), 2)
+        self.assertEqual(entries[0]["content"], "original")
+
+
 if __name__ == "__main__":
     unittest.main()

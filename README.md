@@ -66,6 +66,7 @@ follow-up questions in the context of the imported chat.
 | `--dry-run` | Preview what would be imported without writing anything. |
 | `--no-sessions` | Write only Markdown transcripts. |
 | `--no-transcripts` | Write only Vibe sessions. |
+| `--update` | Append new messages to already-imported sessions instead of skipping them. |
 
 ## Notes and limitations
 
@@ -81,6 +82,9 @@ follow-up questions in the context of the imported chat.
 - Importing is additive: existing Vibe sessions are never modified or deleted. Re-running
   the importer skips conversations whose Claude ID already exists in Vibe session metadata
   instead of creating duplicates (transcripts are refreshed on each run).
+- `--update` syncs conversations that grew after the first import: it appends new messages
+  to the existing session. It assumes chats grow append-only and verifies the existing
+  messages match the export's prefix, leaving the session unchanged on any mismatch.
 - The parser tolerates common schema variations (key names like `text`/`content`,
   `chat_messages`/`messages`, top-level list or `{"conversations": [...]}`), but if your
   export has an unusual structure, open an issue with an anonymized sample.
