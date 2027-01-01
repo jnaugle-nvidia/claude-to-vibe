@@ -284,6 +284,22 @@ def write_transcript(
 # ---------------------------------------------------------------------------
 
 
+def existing_conversation_ids(session_root: Path) -> set[str]:
+    """Collect Claude conversation IDs already imported as Vibe sessions."""
+    ids: set[str] = set()
+    if not session_root.is_dir():
+        return ids
+    for meta_path in session_root.glob(f"*/{METADATA_FILENAME}"):
+        try:
+            metadata = json.loads(meta_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        conv_id = (metadata.get("environment") or {}).get("claude_conversation_id")
+        if conv_id:
+            ids.add(str(conv_id))
+    return ids
+
+
 def main(argv=None) -> int:
     args = parse_args(argv)
 
@@ -312,6 +328,7 @@ def main(argv=None) -> int:
 
     output_root = Path(args.output).expanduser().resolve()
     session_root = Path(args.vibe_home).expanduser() / "logs" / "session"
+    imported_ids = existing_conversation_ids(session_root) if not args.no_sessions else set()
 
     projects: dict[str, list[dict]] = {}
     for conv in conversations:
@@ -324,6 +341,9 @@ def main(argv=None) -> int:
         print(f"  - {project}: {len(convs)} conversation(s)")
 
     if args.dry_run:
+        already = sum(1 for c in conversations if c["id"] in imported_ids)
+        if already:
+            print(f"{already} conversation(s) already imported and would be skipped.")
         print("\nDry run — nothing was written.")
         return 0
 
@@ -349,6 +369,7 @@ def main(argv=None) -> int:
     ]
 
     imported_sessions = 0
+    skipped_existing: list[dict] = []
     for project, convs in sorted(projects.items()):
         project_dir = output_root / slugify(project, fallback="ungrouped")
         project_dir.mkdir(parents=True, exist_ok=True)
@@ -363,6 +384,12 @@ def main(argv=None) -> int:
                     disambiguate=slug_counts[slugify(conv["name"])] > 1,
                 )
             if not args.no_sessions:
+                if conv["id"] in imported_ids:
+                    skipped_existing.append(conv)
+                    report_lines.append(
+                        f"- {conv['name']} (id `{conv['id']}`) — skipped, already imported"
+                    )
+                    continue
                 write_vibe_session(conv, project_dir, session_root)
                 imported_sessions += 1
             report_lines.append(
@@ -379,6 +406,15 @@ def main(argv=None) -> int:
             report_lines.append(f"- {conv['name']} (id `{conv['id']}`)")
         report_lines.append("")
 
+    if skipped_existing:
+        report_lines.append("## Already imported (skipped)")
+        report_lines.append("")
+        report_lines.append("These already exist as Vibe sessions and were not duplicated:")
+        report_lines.append("")
+        for conv in skipped_existing:
+            report_lines.append(f"- {conv['name']} (id `{conv['id']}`)")
+        report_lines.append("")
+
     report_lines.append(
         f"Vibe sessions written to `{session_root}`: {imported_sessions}"
     )
@@ -389,6 +425,11 @@ def main(argv=None) -> int:
     )
 
     print(f"\nDone. {imported_sessions} Vibe session(s) written to {session_root}")
+    if skipped_existing:
+        print(
+            f"Skipped {len(skipped_existing)} conversation(s) already imported "
+            "as Vibe sessions."
+        )
     print(f"Transcripts and report written to {output_root}")
     print("To resume: cd into a project folder under the output dir, then `vibe --resume`.")
     return 0

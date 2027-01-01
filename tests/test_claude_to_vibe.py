@@ -244,5 +244,61 @@ class ImportTests(unittest.TestCase):
         self.assertTrue(transcript.exists())
 
 
+    def test_rerun_does_not_duplicate_sessions(self):
+        self.write_export([
+            {
+                "uuid": "dup-1",
+                "name": "Repeat me",
+                "created_at": "2025-11-02T11:00:00Z",
+                "project": {"name": "Proj"},
+                "chat_messages": [{"sender": "user", "text": "hello"}],
+            },
+        ])
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(self.run_import(), 0)
+        self.assertEqual(len(self.session_dirs()), 1)
+
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            self.assertEqual(self.run_import(), 0)
+        self.assertEqual(len(self.session_dirs()), 1)
+        self.assertIn("already imported", stdout.getvalue())
+        report = (self.output / "MIGRATION_REPORT.md").read_text(encoding="utf-8")
+        self.assertIn("## Already imported (skipped)", report)
+
+        dry_stdout = io.StringIO()
+        with redirect_stdout(dry_stdout):
+            self.assertEqual(self.run_import("--dry-run"), 0)
+        self.assertIn("already imported and would be skipped", dry_stdout.getvalue())
+        self.assertEqual(len(self.session_dirs()), 1)
+
+    def test_rerun_imports_only_new_conversations(self):
+        conversation_a = {
+            "uuid": "a1",
+            "name": "Conversation A",
+            "created_at": "2025-11-02T11:00:00Z",
+            "project": {"name": "Proj"},
+            "chat_messages": [{"sender": "user", "text": "first"}],
+        }
+        conversation_b = {
+            "uuid": "b2",
+            "name": "Conversation B",
+            "created_at": "2025-11-02T12:00:00Z",
+            "project": {"name": "Proj"},
+            "chat_messages": [{"sender": "user", "text": "second"}],
+        }
+        self.write_export([conversation_a])
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(self.run_import(), 0)
+        self.assertEqual(len(self.session_dirs()), 1)
+
+        self.write_export([conversation_a, conversation_b])
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(self.run_import(), 0)
+        self.assertEqual(len(self.session_dirs()), 2)
+        transcripts = list(self.output.rglob("transcripts/*.md"))
+        self.assertEqual(len(transcripts), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

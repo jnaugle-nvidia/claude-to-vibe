@@ -78,7 +78,9 @@ follow-up questions in the context of the imported chat.
   usable messages are not imported; they are listed in `MIGRATION_REPORT.md` instead.
 - **Transcript filenames** come from the conversation name. When several conversations in
   one project share a name, a short conversation ID is appended so no transcript is lost.
-- Importing is additive: existing Vibe sessions are never modified or deleted.
+- Importing is additive: existing Vibe sessions are never modified or deleted. Re-running
+  the importer skips conversations whose Claude ID already exists in Vibe session metadata
+  instead of creating duplicates (transcripts are refreshed on each run).
 - The parser tolerates common schema variations (key names like `text`/`content`,
   `chat_messages`/`messages`, top-level list or `{"conversations": [...]}`), but if your
   export has an unusual structure, open an issue with an anonymized sample.
