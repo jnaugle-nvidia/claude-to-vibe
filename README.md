@@ -30,7 +30,7 @@ installing: `python3 claude_to_vibe.py ...`.
 
 ## Step 1: Export your data from Claude
 
-1. Go to [claude.ai](https://claude.ai) → **Settings → Data controls → Export data**.
+1. Go to [claude.ai](https://claude.ai) → **Settings → Privacy → Your data → Export data**.
 2. Anthropic prepares an archive and sends you a download link by email.
 3. Download it. You can pass the `.zip` directly to the tool, or extract it first.
 
